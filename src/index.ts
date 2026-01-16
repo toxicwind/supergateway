@@ -30,6 +30,7 @@ import { corsOrigin } from './lib/corsOrigin.js'
 import { getLogger } from './lib/getLogger.js'
 import { stdioToStatelessStreamableHttp } from './gateways/stdioToStatelessStreamableHttp.js'
 import { stdioToStatefulStreamableHttp } from './gateways/stdioToStatefulStreamableHttp.js'
+import { MeshService } from './lib/mesh.js'
 
 async function main() {
   const argv = yargs(hideBin(process.argv))
@@ -129,41 +130,65 @@ async function main() {
         'MCP protocol version to use for auto-initialization. Defaults to "2024-11-05" if not specified.',
       default: '2024-11-05',
     })
+    .option('meshUrl', {
+      type: 'string',
+      description:
+        'AgentGateway mesh registry URL (e.g. http://localhost:35100)',
+    })
+    .option('serviceName', {
+      type: 'string',
+      description: 'Unique name for this mesh node',
+      default: () => `node-${Math.random().toString(36).substring(2, 9)}`,
+    })
     .help()
     .parseSync()
 
-  const hasStdio = Boolean(argv.stdio)
-  const hasSse = Boolean(argv.sse)
-  const hasStreamableHttp = Boolean(argv.streamableHttp)
-
-  const activeCount = [hasStdio, hasSse, hasStreamableHttp].filter(
-    Boolean,
-  ).length
-
-  const logger = getLogger({
-    logLevel: argv.logLevel,
-    outputTransport: argv.outputTransport as string,
-  })
-
-  if (activeCount === 0) {
-    logger.error(
-      'Error: You must specify one of --stdio, --sse, or --streamableHttp',
-    )
-    process.exit(1)
-  } else if (activeCount > 1) {
-    logger.error(
-      'Error: Specify only one of --stdio, --sse, or --streamableHttp, not multiple',
-    )
-    process.exit(1)
-  }
-
-  logger.info('Starting...')
-  logger.info(
-    'Supergateway is supported by Supermachine (hosted MCPs) - https://supermachine.ai',
-  )
-  logger.info(`  - outputTransport: ${argv.outputTransport}`)
-
   try {
+    const hasStdio = Boolean(argv.stdio)
+    const hasSse = Boolean(argv.sse)
+    const hasStreamableHttp = Boolean(argv.streamableHttp)
+
+    const activeCount = [hasStdio, hasSse, hasStreamableHttp].filter(
+      Boolean,
+    ).length
+
+    const logger = getLogger({
+      logLevel: argv.logLevel,
+      outputTransport: argv.outputTransport as string,
+    })
+
+    if (activeCount === 0) {
+      logger.error(
+        'Error: You must specify one of --stdio, --sse, or --streamableHttp',
+      )
+      process.exit(1)
+    } else if (activeCount > 1) {
+      logger.error(
+        'Error: Specify only one of --stdio, --sse, or --streamableHttp, not multiple',
+      )
+      process.exit(1)
+    }
+
+    logger.info('Starting...')
+    logger.info(
+      'Supergateway is supported by Supermachine (hosted MCPs) - https://supermachine.ai',
+    )
+    logger.info(`  - outputTransport: ${argv.outputTransport}`)
+
+    let mesh: MeshService | undefined
+
+    if (argv.meshUrl) {
+      mesh = new MeshService({
+        meshUrl: argv.meshUrl,
+        serviceName: argv.serviceName,
+        transport: argv.outputTransport === 'sse' ? 'sse' : 'streamable',
+        port: argv.port,
+        logger,
+        samplingSupported: true, // SuperGateway 2026 supports bidirectional MCP
+      })
+      mesh.start()
+    }
+
     if (hasStdio) {
       if (argv.outputTransport === 'sse') {
         await stdioToSse({
@@ -179,6 +204,7 @@ async function main() {
             argv,
             logger,
           }),
+          mesh,
         })
       } else if (argv.outputTransport === 'ws') {
         await stdioToWs({
@@ -220,6 +246,7 @@ async function main() {
               logger,
             }),
             sessionTimeout,
+            mesh,
           })
         } else {
           logger.info('Running stateless server')
@@ -277,7 +304,8 @@ async function main() {
       process.exit(1)
     }
   } catch (err) {
-    logger.error('Fatal error:', err)
+    // eslint-disable-next-line no-console -- fallback logger
+    console.error('Fatal error:', err)
     process.exit(1)
   }
 }

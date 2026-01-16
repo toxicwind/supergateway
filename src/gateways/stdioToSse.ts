@@ -9,6 +9,7 @@ import { Logger } from '../types.js'
 import { getVersion } from '../lib/getVersion.js'
 import { onSignals } from '../lib/onSignals.js'
 import { serializeCorsOrigin } from '../lib/serializeCorsOrigin.js'
+import { MeshService } from '../lib/mesh.js'
 
 export interface StdioToSseArgs {
   stdioCmd: string
@@ -20,6 +21,7 @@ export interface StdioToSseArgs {
   corsOrigin: CorsOptions['origin']
   healthEndpoints: string[]
   headers: Record<string, string>
+  mesh?: MeshService
 }
 
 const setResponseHeaders = ({
@@ -44,6 +46,7 @@ export async function stdioToSse(args: StdioToSseArgs) {
     corsOrigin,
     healthEndpoints,
     headers,
+    mesh,
   } = args
 
   logger.info(
@@ -74,7 +77,7 @@ export async function stdioToSse(args: StdioToSseArgs) {
 
   const server = new Server(
     { name: 'supergateway', version: getVersion() },
-    { capabilities: {} },
+    { capabilities: { sampling: {} } },
   )
 
   const sessions: Record<
@@ -117,6 +120,7 @@ export async function stdioToSse(args: StdioToSseArgs) {
     const sessionId = sseTransport.sessionId
     if (sessionId) {
       sessions[sessionId] = { transport: sseTransport, response: res }
+      mesh?.updateSessionCount(1)
     }
 
     sseTransport.onmessage = (msg: JSONRPCMessage) => {
@@ -127,16 +131,21 @@ export async function stdioToSse(args: StdioToSseArgs) {
     sseTransport.onclose = () => {
       logger.info(`SSE connection closed (session ${sessionId})`)
       delete sessions[sessionId]
+      mesh?.updateSessionCount(-1)
     }
 
     sseTransport.onerror = (err) => {
       logger.error(`SSE error (session ${sessionId}):`, err)
       delete sessions[sessionId]
+      mesh?.updateSessionCount(-1)
     }
 
     req.on('close', () => {
       logger.info(`Client disconnected (session ${sessionId})`)
-      delete sessions[sessionId]
+      if (sessions[sessionId]) {
+        delete sessions[sessionId]
+        mesh?.updateSessionCount(-1)
+      }
     })
   })
 

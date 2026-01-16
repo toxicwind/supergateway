@@ -11,6 +11,7 @@ import { serializeCorsOrigin } from '../lib/serializeCorsOrigin.js'
 import { randomUUID } from 'node:crypto'
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js'
 import { SessionAccessCounter } from '../lib/sessionAccessCounter.js'
+import { MeshService } from '../lib/mesh.js'
 
 export interface StdioToStreamableHttpArgs {
   stdioCmd: string
@@ -21,6 +22,7 @@ export interface StdioToStreamableHttpArgs {
   healthEndpoints: string[]
   headers: Record<string, string>
   sessionTimeout: number | null
+  mesh?: MeshService
 }
 
 const setResponseHeaders = ({
@@ -46,6 +48,7 @@ export async function stdioToStatefulStreamableHttp(
     healthEndpoints,
     headers,
     sessionTimeout,
+    mesh,
   } = args
 
   logger.info(
@@ -124,7 +127,7 @@ export async function stdioToStatefulStreamableHttp(
 
       const server = new Server(
         { name: 'supergateway', version: getVersion() },
-        { capabilities: {} },
+        { capabilities: { sampling: {} } },
       )
 
       transport = new StreamableHTTPServerTransport({
@@ -134,6 +137,8 @@ export async function stdioToStatefulStreamableHttp(
           transports[sessionId] = transport
           // Initialize session access count
           sessionCounter?.inc(sessionId, 'session initialization')
+          // Hardcore Mesh: Report session init
+          mesh?.updateSessionCount(1)
         },
       })
       await server.connect(transport)
@@ -182,6 +187,8 @@ export async function stdioToStatefulStreamableHttp(
             'transport being closed',
           )
           delete transports[transport.sessionId]
+          // Hardcore Mesh: Report session close
+          mesh?.updateSessionCount(-1)
         }
         child.kill()
       }
@@ -195,6 +202,8 @@ export async function stdioToStatefulStreamableHttp(
             'transport emitting error',
           )
           delete transports[transport.sessionId]
+          // Hardcore Mesh: Report session error/close
+          mesh?.updateSessionCount(-1)
         }
         child.kill()
       }
