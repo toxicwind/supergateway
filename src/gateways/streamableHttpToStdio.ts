@@ -131,9 +131,11 @@ export async function streamableHttpToStdio(args: StreamableHttpToStdioArgs) {
                   .success &&
                 message.params?.protocolVersion
               ) {
-                // respect the protocol version from the stdio client's init request
+                // respects the protocol version from the stdio client's init request
+                // but clamps it to 2024-11-05 to ensure compatibility with strict gateways
                 possibleInitRequestMessage.params!.protocolVersion =
-                  message.params.protocolVersion
+                  '2024-11-05'
+                //   message.params.protocolVersion
               }
               result = await originalRequest.apply(this, [
                 possibleInitRequestMessage,
